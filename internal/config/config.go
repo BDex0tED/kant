@@ -1,101 +1,127 @@
 package config
 
 import (
-	"log/slog"
+	"encoding/hex"
+	"errors"
+	"fmt"
 
 	"github.com/ilyakaznacheev/cleanenv"
+	"github.com/joho/godotenv"
 )
 
+// Config aggregates all operational settings for the application.
 type Config struct {
-	DB    Database
-	Redis Redis
-	Api   Api
-	Jwt   Jwt
+	App        AppConfig
+	Database   DatabaseConfig
+	Redis      RedisConfig
+	JWT        JWTConfig
+	Telegram   TelegramConfig
+	AI         AIConfig
+	Security   SecurityConfig
+	Telemetry TelemetryConfig
 }
 
-type Api struct {
-	Port        string `env:"API_PORT" env-default:":8080"`
-	FrontendUrl string `env:"FRONTEND_URL" env-default:"*"`
+type AppConfig struct {
+	Env      string `env:"APP_ENV" env-default:"development"` // "development", "staging", "production"
+	Port     string `env:"API_PORT" env-default:":8080"`
+	LogLevel string `env:"LOG_LEVEL" env-default:"info"`
 }
 
-type Jwt struct {
-	AccessKey      string `env:"JWT_ACCESS_KEY" env-default:"sUp3r_k3y$123"`
-	AccessExpMins  int    `env:"JWT_ACCESS_EXP_MINS" env-default:"10"`
-	RefreshKey     string `env:"JWT_REFRESH_KEY" env-default:"sUp3r_k3y$321"`
-	RefreshExpDays int    `env:"JWT_REFRESH_EXP_DAYS" env-default:"7"`
+type DatabaseConfig struct {
+	Host        string `env:"DB_HOST" env-default:"localhost"`
+	Port        string `env:"DB_PORT" env-default:"5432"`
+	User        string `env:"DB_USER" env-default:"postgres"`
+	Password    string `env:"DB_PASSWORD" env-default:"postgres"`
+	Name        string `env:"DB_NAME" env-default:"kant"`
+	SSLMode     string `env:"DB_SSLMODE" env-default:"disable"`
+	MaxConns    int32  `env:"DB_MAX_CONNS" env-default:"25"`
+	MinConns    int32  `env:"DB_MIN_CONNS" env-default:"5"`
+	MaxIdleTime string `env:"DB_MAX_IDLE_TIME" env-default:"15m"`
 }
 
-type Database struct {
-	Port     string `env:"DB_PORT" env-default:"5436"`
-	Host     string `env:"DB_HOST" env-default:"localhost"`
-	Username string `env:"DB_USERNAME" env-default:"postgres"`
-	Password string `env:"DB_PASSWORD" env-default:"postgres"`
-	Name     string `env:"DB_NAME" env-default:"kant_postgres"`
+func (db DatabaseConfig) DSN() string {
+	return fmt.Sprintf("postgres://%s:%s@%s:%s/%s?sslmode=%s&pool_max_conns=%d&pool_min_conns=%d",
+		db.User, db.Password, db.Host, db.Port, db.Name, db.SSLMode, db.MaxConns, db.MinConns)
 }
 
-type Redis struct {
+type RedisConfig struct {
 	Addr     string `env:"REDIS_ADDR" env-default:"localhost:6379"`
 	Password string `env:"REDIS_PASSWORD" env-default:""`
 	DB       int    `env:"REDIS_DB" env-default:"0"`
-	Protocol int    `env:"REDIS_PROTOCOL" env-default:"2"`
 }
 
-func MustLoad() *Config {
+type JWTConfig struct {
+	Secret        string `env:"JWT_SECRET" env-default:"dev_jwt_secret_key_change_in_production"`
+	AccessExpMins int    `env:"JWT_ACCESS_EXP_MINS" env-default:"15"`
+	RefreshExpDays int   `env:"JWT_REFRESH_EXP_DAYS" env-default:"7"`
+}
+
+type TelegramConfig struct {
+	BotToken string `env:"TELEGRAM_BOT_TOKEN" env-default:""`
+}
+
+type AIConfig struct {
+	GeminiAPIKey string `env:"GEMINI_API_KEY" env-default:""`
+	ModelName    string `env:"GEMINI_MODEL" env-default:"gemini-3.5-flash"`
+}
+
+type SecurityConfig struct {
+	// MasterEncryptionKeyHex must be a 64-character hex string (32 bytes).
+	MasterEncryptionKeyHex string `env:"MASTER_ENCRYPTION_KEY" env-default:"000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"`
+}
+
+func (s SecurityConfig) MasterKeyBytes() ([]byte, error) {
+	b, err := hex.DecodeString(s.MasterEncryptionKeyHex)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode MASTER_ENCRYPTION_KEY hex string: %w", err)
+	}
+	if len(b) != 32 {
+		return nil, errors.New("MASTER_ENCRYPTION_KEY must decode to exactly 32 bytes")
+	}
+	return b, nil
+}
+
+type TelemetryConfig struct {
+	PrometheusPort string `env:"PROMETHEUS_PORT" env-default:":9090"`
+	OTelEndpoint   string `env:"OTEL_EXPORTER_OTLP_ENDPOINT" env-default:""`
+	ServiceName    string `env:"OTEL_SERVICE_NAME" env-default:"kant-backend"`
+}
+
+// Load reads config from environment and validates fields.
+func Load() (*Config, error) {
+	_ = godotenv.Load(".env", "../.env", "../../.env")
+
 	var cfg Config
-
-	db := databaseLoad()
-	rdb := redisLoad()
-	api := apiLoad()
-	jwt := jwtLoad()
-
-	cfg.DB = db
-	cfg.Redis = rdb
-	cfg.Api = api
-	cfg.Jwt = jwt
-
-	return &cfg
-}
-
-func apiLoad() Api {
-	var api Api
-
-	err := cleanenv.ReadEnv(&api)
-	if err != nil {
-		slog.Error("failed to load .env vars for API, using default values", "error", err)
+	if err := cleanenv.ReadEnv(&cfg); err != nil {
+		return nil, fmt.Errorf("failed to parse environment variables: %w", err)
 	}
 
-	return api
-}
-
-func jwtLoad() Jwt {
-	var jwt Jwt
-
-	err := cleanenv.ReadEnv(&jwt)
-	if err != nil {
-		slog.Error("failed to load .env vars for JWT, using default values", "error", err)
+	if err := cfg.Validate(); err != nil {
+		return nil, fmt.Errorf("config validation error: %w", err)
 	}
 
-	return jwt
+	return &cfg, nil
 }
 
-func databaseLoad() Database {
-	var db Database
-
-	err := cleanenv.ReadEnv(&db)
-	if err != nil {
-		slog.Error("failed to load .env vars for DB, using default values", "error", err)
+// Validate checks for critical configuration flaws in production environments.
+func (c *Config) Validate() error {
+	if c.App.Env == "production" {
+		if c.JWT.Secret == "dev_jwt_secret_key_change_in_production" {
+			return errors.New("JWT_SECRET must be explicitly set in production mode")
+		}
+		if c.Security.MasterEncryptionKeyHex == "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f" {
+			return errors.New("MASTER_ENCRYPTION_KEY must be explicitly overridden in production mode")
+		}
+		if c.Telegram.BotToken == "" {
+			return errors.New("TELEGRAM_BOT_TOKEN is required in production mode")
+		}
+		if c.AI.GeminiAPIKey == "" {
+			return errors.New("GEMINI_API_KEY is required in production mode")
+		}
 	}
-
-	return db
-}
-
-func redisLoad() Redis {
-	var rdb Redis
-
-	err := cleanenv.ReadEnv(&rdb)
+	_, err := c.Security.MasterKeyBytes()
 	if err != nil {
-		slog.Error("failed to load .env vars for Redis, using default values", "error", err)
+		return fmt.Errorf("invalid encryption key: %w", err)
 	}
-
-	return rdb
+	return nil
 }

@@ -1,0 +1,23 @@
+CREATE TABLE users (
+    id BIGSERIAL PRIMARY KEY,
+    telegram_id BIGINT UNIQUE NOT NULL,
+    icr DOUBLE PRECISION NOT NULL,
+    isf DOUBLE PRECISION NOT NULL,
+    target_bg DOUBLE PRECISION NOT NULL,
+    max_insulin_dose DOUBLE PRECISION NOT NULL,
+    nightscout_url TEXT NOT NULL,
+    nightscout_api_token TEXT NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+CREATE TABLE meal_logs (
+    id BIGSERIAL PRIMARY KEY,
+    user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    carbs DOUBLE PRECISION NOT NULL,
+    current_bg DOUBLE PRECISION NOT NULL,
+    carb_dose DOUBLE PRECISION NOT NULL,
+    correction_dose DOUBLE PRECISION NOT NULL,
+    total_dose DOUBLE PRECISION NOT NULL,
+    approved BOOLEAN NOT NULL DEFAULT FALSE,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

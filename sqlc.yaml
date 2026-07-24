@@ -1,15 +1,10 @@
 version: "2"
 sql:
-  - engine: "postgresql"
-    schema: "db/migrations"
-    queries: "db/queries"
+  - schema: "internal/db/sqlc/schema.sql"
+    queries: "internal/db/sqlc/query.sql"
+    engine: "postgresql"
     gen:
       go:
         package: "db"
-        out: "internal/repository/db"
+        out: "internal/db/sqlc"
         sql_package: "pgx/v5"
-        overrides:
-          - db_type: "uuid"
-            go_type: "github.com/google/uuid.UUID"
-        emit_json_tags: true
-        emit_interface: true

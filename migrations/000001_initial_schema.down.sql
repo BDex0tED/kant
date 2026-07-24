@@ -1,0 +1,11 @@
+-- Rollback initial schema migration
+
+DROP TABLE IF EXISTS audit_logs CASCADE;
+DROP TABLE IF EXISTS background_jobs CASCADE;
+DROP TABLE IF EXISTS cached_results CASCADE;
+DROP TABLE IF EXISTS meal_items CASCADE;
+DROP TABLE IF EXISTS nutritions CASCADE;
+DROP TABLE IF EXISTS meal_analyses CASCADE;
+DROP TABLE IF EXISTS nightscout_accounts CASCADE;
+DROP TABLE IF EXISTS user_settings CASCADE;
+DROP TABLE IF EXISTS users CASCADE;
